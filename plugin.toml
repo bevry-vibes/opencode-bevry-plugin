@@ -1,0 +1,22 @@
+#:schema ./node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "opencode-bevry-plugin"
+name = "Bevry's plugin for OpenCode"
+version = "2.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Bevry's OpenCode desktop plugin: archive and hidden sessions, Change Project, and Open in Default App."
+authors = ["Benjamin Lupton"]
+homepage = "https://github.com/bevry-vibes/opencode-bevry-plugin"
+license = "MIT"
+# Our fork app (channel "local") embeds these features as built-ins, so the
+# standalone plugin only loads on upstream desktop channels and does not duplicate.
+channels = ["dev", "beta", "prod"]
+
+[[stores]]
+name = "hidden"
+
+[[stores]]
+name = "hidden-expanded"
+
+[[stores]]
+name = "hidden-migration"
