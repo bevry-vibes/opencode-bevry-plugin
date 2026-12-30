@@ -22,6 +22,8 @@ This installs the package and adds it to your global OpenCode configuration. The
 
 Requires an OpenCode Desktop build that supports Psychoscript GUI plugins (contract 1.22+; for example `opencode v0.0.0-dev-1640`). The package includes a no-op `server.js` entry so older CLI releases such as `2.5.1` can still run `opencode plugin add`; their desktop app must still be a Psychoscript-capable build to render the GUI.
 
+Use either the package install or the manual folder install, not both: installing both makes **Settings › Extensions › Plugins** list the plugin twice (once for the package's server entry and once for the folder copy).
+
 ### Manual folder install
 
 Copy or symlink this folder into the OpenCode Desktop plugins directory:
