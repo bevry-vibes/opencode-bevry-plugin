@@ -20,6 +20,8 @@ opencode plugin add github:bevry-vibes/opencode-bevry-plugin
 
 This installs the package and adds it to your global OpenCode configuration. The desktop app discovers the `./gui-experimental` manifest from the package and loads its GUI half. Restart or reload the app if needed, then check **Settings › Extensions › Plugins**.
 
+Requires an OpenCode CLI/desktop build that supports Psychoscript GUI plugin packages. Dev builds do (for example `opencode v0.0.0-dev-1640`); older stable CLI releases such as `2.5.1` reject GUI-only packages, so use the folder install below with those, or update to a current build.
+
 ### Manual folder install
 
 Copy or symlink this folder into the OpenCode Desktop plugins directory:
