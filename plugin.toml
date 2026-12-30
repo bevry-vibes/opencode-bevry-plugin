@@ -1,7 +1,7 @@
 #:schema ./node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-bevry-plugin"
 name = "Bevry's plugin for OpenCode"
-version = "2.1.0"
+version = "2.1.1"
 contract = "1.22"
 entry = "init.ts"
 description = "Bevry's OpenCode desktop plugin: archive and hidden sessions, Change Project, and Open in Default App."
