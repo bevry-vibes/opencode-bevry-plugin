@@ -39,7 +39,7 @@ OpenCode Desktop reads the plugin folder directly; there is no build step. Savin
 - Requires [OpenCode](https://opencode.ai) Desktop with plugin contract 1.22+ (1.x hosts run 1.22 plugins). Desktop GUI only; not TUI, CLI, or web.
 - Declared channels: `dev`, `beta`, `prod`. It intentionally does not load on the `local` channel because [Bevry's fork for OpenCode](https://github.com/bevry-vibes/opencode-bevry) builds its app on `local` and embeds these features as built-ins.
 - Plugin id: `opencode-bevry-plugin`. Stores: `hidden`, `hidden-expanded`, `hidden-migration`.
-- Upgrading from the earlier local build (id `simple-archive`): copy the old state rows from namespace `plugin.simple-archive` to `plugin.opencode-bevry-plugin` in `opencode.sqlite` while the app is closed. The plugin cannot read another plugin's store namespace at runtime.
+- Upgrading from the earlier local build (id `simple-archive`): while OpenCode is closed, run `sqlite3 "$HOME/Library/Application Support/rune-opencode/opencode.sqlite" < scripts/migrate-simple-archive.sql` to move the `plugin.simple-archive` state rows to `plugin.opencode-bevry-plugin`. The plugin cannot read another plugin's store namespace at runtime; the migration script is not part of the published package files.
 
 ## Development
 
