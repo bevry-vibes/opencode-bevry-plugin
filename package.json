@@ -1,7 +1,7 @@
 {
   "name": "opencode-bevry-plugin",
-  "version": "2.1.1",
-  "description": "Bevry's plugin for OpenCode: archive and hidden sessions, Change Project, and Open in Default App.",
+  "version": "2.2.0",
+  "description": "Bevry's plugin for OpenCode: archive and hidden sessions, Change Project (including unlisted folders), and Open in Default App.",
   "license": "MIT",
   "author": "Benjamin Lupton",
   "homepage": "https://github.com/bevry-vibes/opencode-bevry-plugin",

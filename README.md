@@ -5,7 +5,7 @@ Bevry's plugin for [OpenCode](https://opencode.ai) Desktop. One plugin, one fork
 ## What it adds
 
 - **Simple Archive** — Archive/restore commands, a collapsible **Hidden** sidebar group, and restore buttons for hidden and server-archived sessions.
-- **Session Project** — **Change Project…** in the session right-click menu and session titlebar menu.
+- **Session Project** — **Change Project…** in the session right-click menu and session titlebar menu. Lists the server's projects, plus **Add project…** to pick an unlisted directory with the folder picker starting at the session's current directory. (Picking an unlisted directory is offered for same-machine servers.)
 - **Default App Open** — **Open in Default App** in the session panel tab strip for open Files tabs.
 
 In the session right-click menu, **Change Project…** (`order: -80`) appears before **Archive** (`order: -70`), matching the fork host's pinned and non-pinned menu order.
@@ -39,6 +39,7 @@ OpenCode Desktop reads the plugin folder directly; there is no build step. Savin
 ## Compatibility
 
 - Requires [OpenCode](https://opencode.ai) Desktop with plugin contract 1.22+ (1.x hosts run 1.22 plugins). Desktop GUI only; not TUI, CLI, or web.
+- **Add project…** passes a `directory` start path to `Workspace.PickDirectoryAsync`. Hosts implementing plugin contract 1.24+ (such as the fork's built-in host) open the folder picker at the session's current directory; older hosts ignore the extra field and open at the active workspace folder.
 - Declared channels: `dev`, `beta`, `prod`. It intentionally does not load on the `local` channel because [Bevry's fork for OpenCode](https://github.com/bevry-vibes/opencode-bevry) builds its app on `local` and embeds these features as built-ins.
 - Plugin id: `opencode-bevry-plugin`. Stores: `hidden`, `hidden-expanded`, `hidden-migration`.
 - Upgrading from the earlier local build (id `simple-archive`): while OpenCode is closed, run `sqlite3 "$HOME/Library/Application Support/rune-opencode/opencode.sqlite" < scripts/migrate-simple-archive.sql` to move the `plugin.simple-archive` state rows to `plugin.opencode-bevry-plugin`. The plugin cannot read another plugin's store namespace at runtime; the migration script is not part of the published package files.

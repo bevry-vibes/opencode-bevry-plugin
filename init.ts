@@ -125,8 +125,14 @@ type ProjectInfo = {
   sandboxes?: string[]
 }
 
+type PickDirectoryOptionsWithStart = PickDirectoryOptions & {
+  directory?: string
+}
+
+const ADD_PROJECT_VALUE = "__add_project__"
+
 function sessionBasename(path: string): string {
-  const parts = path.replace(/\/+$/, "").split("/")
+  const parts = normalizeSessionPath(path).split("/")
   return parts[parts.length - 1] || path
 }
 
@@ -542,6 +548,34 @@ export default plugin.defineWindow((ctx) => {
     const Sessions = ctx.GetService("Sessions")
     const Dialog = ctx.GetService("Dialog")
     const Toast = ctx.GetService("Toast")
+    const Servers = ctx.GetService("Servers")
+    const Workspace = ctx.GetService("Workspace")
+
+    const canPickDirectory = (session: ReturnType<typeof Sessions.Get>) => {
+      if (!session?.serverId || session.serverId === "local" || session.serverId === "sidecar") return true
+      const endpoint = Servers.Endpoint(session.serverId)
+      return !endpoint || endpoint.sameMachine
+    }
+
+    const moveSession = async (
+      sessionId: string,
+      directory: string,
+      label: string,
+      options?: { server?: string },
+    ) => {
+      const moveRes = await Server.RequestAsync(
+        "POST",
+        "/api/session/" + Server.EncodeUri(sessionId) + "/move",
+        { directory },
+        options,
+      )
+      if (moveRes.ok || moveRes.status === 204) {
+        Toast.Success("Session moved to " + label, directory)
+        Server.Invalidate("/api/session")
+      } else {
+        Toast.Error("Could not move the session", moveRes.error || moveRes.text)
+      }
+    }
 
     const changeProject = async (sessionId: string) => {
       const session = Sessions.Get(sessionId)
@@ -556,10 +590,6 @@ export default plugin.defineWindow((ctx) => {
       const projects = (Array.isArray(projectsRes.json) ? projectsRes.json : []).filter(
         (project) => project && project.id && project.canonical,
       )
-      if (projects.length === 0) {
-        Toast.Info("No projects found", "Add or open a project first.")
-        return
-      }
 
       const currentId = session?.projectId
       const currentDir = normalizeSessionPath(session?.directory)
@@ -567,38 +597,54 @@ export default plugin.defineWindow((ctx) => {
         .filter((project) => project.id !== currentId && normalizeSessionPath(project.canonical) !== currentDir)
         .sort((a, b) => projectLabel(a).localeCompare(projectLabel(b)))
 
-      if (targets.length === 0) {
+      const choices: DialogSelectOption[] = []
+      if (canPickDirectory(session)) {
+        choices.push({
+          value: ADD_PROJECT_VALUE,
+          label: "Add project…",
+          description: "Pick an unlisted directory",
+        })
+      }
+      for (const project of targets) {
+        choices.push({
+          value: project.id,
+          label: projectLabel(project),
+          description: project.canonical,
+        })
+      }
+      if (choices.length === 0) {
         Toast.Info("No other projects", "There is no other project to move this session to.")
         return
       }
 
-      const pickedId = await Dialog.SelectAsync({
+      const picked = await Dialog.SelectAsync({
         title: "Change Project",
         body: "Choose the project for \"" + (session?.title || "this session") + "\".",
         placeholder: "Search projects",
-        options: targets.map((project) => ({
-          value: project.id,
-          label: projectLabel(project),
-          description: project.canonical,
-        })),
+        options: choices,
       })
-      if (!pickedId) return
+      if (!picked) return
 
-      const target = targets.find((project) => project.id === pickedId)
-      if (!target) return
-
-      const moveRes = await Server.RequestAsync(
-        "POST",
-        "/api/session/" + Server.EncodeUri(sessionId) + "/move",
-        { directory: target.canonical },
-        options,
-      )
-      if (moveRes.ok || moveRes.status === 204) {
-        Toast.Success("Session moved to " + projectLabel(target), target.canonical)
-        Server.Invalidate("/api/session")
-      } else {
-        Toast.Error("Could not move the session", moveRes.error || moveRes.text)
+      if (picked === ADD_PROJECT_VALUE) {
+        const pickOptions: PickDirectoryOptionsWithStart = {
+          title: "Change Project",
+          directory: session?.directory || undefined,
+        }
+        const pickedDir = await Workspace.PickDirectoryAsync(pickOptions)
+        if (!pickedDir) return
+        const directory = pickedDir.trim()
+        if (!directory) return
+        if (normalizeSessionPath(directory) === currentDir) {
+          Toast.Info("Already in this project", directory)
+          return
+        }
+        await moveSession(sessionId, directory, sessionBasename(directory), options)
+        return
       }
+
+      const target = targets.find((project) => project.id === picked)
+      if (!target) return
+      await moveSession(sessionId, target.canonical, projectLabel(target), options)
     }
 
     ctx.AddMenuItem({
