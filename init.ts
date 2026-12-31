@@ -29,6 +29,7 @@ type RowItem = {
   key: string
   kind: "hidden" | "archived"
   id: string
+  server: string
   title: string
   directory: string
   mode?: HideMode
@@ -183,6 +184,7 @@ export default plugin.defineWindow((ctx) => {
   {
     const Server = ctx.GetService("Server")
     const Sessions = ctx.GetService("Sessions")
+    const Servers = ctx.GetService("Servers")
     const Store = ctx.GetService("Store")
     const System = ctx.GetService("System")
     const Toast = ctx.GetService("Toast")
@@ -192,6 +194,53 @@ export default plugin.defineWindow((ctx) => {
     const migrated = Store.Value<boolean>("hidden-migration", false)
     const owned = new Set<string>()
     const archivedOwned = new Set<string>()
+    const archivedByServer = new Map<string, Set<string>>()
+
+    const currentServer = (): string => normalizeServer(Servers.Current() || "local")
+
+    const resolveSession = (sessionId: string): ReturnType<typeof Sessions.Get> => {
+      const own = Sessions.Get(sessionId)
+      if (own) return own
+      for (const session of Sessions.List({ server: "*" })) {
+        if (session && session.id === sessionId) return session
+      }
+      for (const session of Sessions.Open()) {
+        if (session && session.id === sessionId) return session
+      }
+      return null
+    }
+
+    const readyServers = (): string[] => {
+      const keys: string[] = []
+      const seen = new Set<string>()
+      const add = (raw?: string) => {
+        const key = normalizeServer(raw)
+        if (!key || seen.has(key)) return
+        seen.add(key)
+        keys.push(key)
+      }
+      for (const server of Servers.List() || []) {
+        if (server && (server.state === "ready" || server.current)) add(server.key)
+      }
+      add(Servers.Current() || undefined)
+      return keys
+    }
+
+    const recomputeArchivedOwned = () => {
+      archivedOwned.clear()
+      for (const ids of archivedByServer.values()) {
+        for (const id of ids) archivedOwned.add(id)
+      }
+    }
+
+    const setArchivedInBucket = (server: string, id: string, archived: boolean) => {
+      const key = normalizeServer(server)
+      const bucket = archivedByServer.get(key) || new Set<string>()
+      if (archived) bucket.add(id)
+      else bucket.delete(id)
+      archivedByServer.set(key, bucket)
+      recomputeArchivedOwned()
+    }
 
     const localParts = (ms: number) => {
       const date = new Date(ms + System.UtcOffset(ms) * 1000)
@@ -248,20 +297,40 @@ export default plugin.defineWindow((ctx) => {
     }
 
     const loadArchivedOwners = async () => {
-      try {
-        const res = await Server.RequestAsync<{ data?: ArchivedSession[] }>("GET", ARCHIVE_PATH)
-        if (!res.ok) return
-        const next = new Set<string>()
-        for (const session of res.json?.data || []) {
-          if (session?.parentID == null && session?.id) next.add(session.id)
-        }
-        archivedOwned.clear()
-        for (const id of next) archivedOwned.add(id)
-        syncOwners()
-        changed.Fire()
-      } catch {
-        // The server is offline; Server.Connected or the next archive event retries.
+      const keys = readyServers()
+      if (keys.length === 0) return
+      const results = await Promise.all(
+        keys.map(async (server) => {
+          try {
+            const res = await Server.RequestAsync<{ data?: ArchivedSession[] }>(
+              "GET",
+              ARCHIVE_PATH,
+              undefined,
+              { server },
+            )
+            if (!res.ok) return null
+            const ids = (res.json?.data || [])
+              .filter((session) => session && session.parentID == null && session.id)
+              .map((session) => session.id)
+            return { server, ids }
+          } catch {
+            return null
+          }
+        }),
+      )
+      let any = false
+      for (const result of results) {
+        if (!result) continue
+        any = true
+        archivedByServer.set(result.server, new Set(result.ids))
       }
+      if (!any && archivedByServer.size === 0) return
+      for (const key of Array.from(archivedByServer.keys())) {
+        if (!keys.includes(key)) archivedByServer.delete(key)
+      }
+      recomputeArchivedOwned()
+      syncOwners()
+      changed.Fire()
     }
 
     const pruneExpired = (now: number) => {
@@ -289,15 +358,17 @@ export default plugin.defineWindow((ctx) => {
       changed.Fire()
     }
 
-    const setArchived = async (sessionId: string, archived: boolean) => {
-      const res = await Server.RequestAsync("PATCH", "/api/session/" + Server.EncodeUri(sessionId), { archived })
+    const setArchived = async (sessionId: string, archived: boolean, server?: string) => {
+      const targetServer = normalizeServer(server || currentServer())
+      const res = await Server.RequestAsync(
+        "PATCH",
+        "/api/session/" + Server.EncodeUri(sessionId),
+        { archived },
+        { server: targetServer },
+      )
       if (res.ok || res.status === 204) {
-        if (archived) {
-          archivedOwned.add(sessionId)
-          unhide(sessionId)
-        } else {
-          archivedOwned.delete(sessionId)
-        }
+        setArchivedInBucket(targetServer, sessionId, archived)
+        if (archived) unhide(sessionId)
         syncOwners()
         refresh()
       } else {
@@ -309,7 +380,7 @@ export default plugin.defineWindow((ctx) => {
       if (item.kind === "hidden") {
         unhide(item.id)
       } else {
-        await setArchived(item.id, false)
+        await setArchived(item.id, false, item.server)
       }
     }
 
@@ -347,6 +418,9 @@ export default plugin.defineWindow((ctx) => {
     Server.Connected.Connect((connected) => {
       if (connected) task.spawn(() => loadArchivedOwners())
     })
+    Servers.Changed.Connect(() => {
+      task.spawn(() => loadArchivedOwners())
+    })
 
     hidden.Changed.Connect(() => {
       syncOwners()
@@ -381,28 +455,33 @@ export default plugin.defineWindow((ctx) => {
       }
     })
 
-    Server.OnEvent("session.archived").Connect((event) => {
+    const eventServer = (event: { serverId?: string; server?: string } | undefined): string =>
+      normalizeServer(event?.serverId || event?.server || currentServer())
+
+    Server.OnEvent("session.archived", { allServers: true }).Connect((event) => {
       const id = eventSessionId(event)
       if (id) {
-        archivedOwned.add(id)
+        setArchivedInBucket(eventServer(event), id, true)
         unhide(id)
         syncOwners()
       }
       refresh()
     })
-    Server.OnEvent("session.unarchived").Connect((event) => {
+    Server.OnEvent("session.unarchived", { allServers: true }).Connect((event) => {
       const id = eventSessionId(event)
       if (id) {
-        archivedOwned.delete(id)
+        setArchivedInBucket(eventServer(event), id, false)
         syncOwners()
       }
       refresh()
     })
-    Server.OnEvent("session.deleted").Connect((event) => {
+    Server.OnEvent("session.deleted", { allServers: true }).Connect((event) => {
       const id = eventSessionId(event)
       if (id) {
-        archivedOwned.delete(id)
+        for (const bucket of archivedByServer.values()) bucket.delete(id)
+        recomputeArchivedOwned()
         unhide(id)
+        syncOwners()
       }
       refresh()
     })
@@ -422,7 +501,10 @@ export default plugin.defineWindow((ctx) => {
       icon: "archive",
       order: -70,
       run: (sessionId) => {
-        task.spawn(() => setArchived(sessionId, true))
+        if (!sessionId) return
+        const session = resolveSession(sessionId)
+        const server = normalizeServer(session?.serverId || currentServer())
+        task.spawn(() => setArchived(sessionId, true, server))
       },
     })
 
@@ -434,7 +516,8 @@ export default plugin.defineWindow((ctx) => {
       run: () => {
         const session = Sessions.Routed()
         if (!session) return
-        task.spawn(() => setArchived(session.id, true))
+        const server = normalizeServer(session.serverId || currentServer())
+        task.spawn(() => setArchived(session.id, true, server))
       },
     })
 
@@ -458,6 +541,7 @@ export default plugin.defineWindow((ctx) => {
             key: "hidden:" + record.id,
             kind: "hidden" as const,
             id: record.id,
+            server: normalizeServer(record.server),
             title: record.title || "Untitled session",
             directory: record.directory || "",
             mode: record.mode,
@@ -471,6 +555,7 @@ export default plugin.defineWindow((ctx) => {
             key: "archived:" + session.id,
             kind: "archived" as const,
             id: session.id,
+            server: currentServer,
             title: session.title || "Untitled session",
             directory: session.location?.directory || "",
             closedAt: toMs(session.time?.archived),
@@ -551,6 +636,24 @@ export default plugin.defineWindow((ctx) => {
     const Servers = ctx.GetService("Servers")
     const Workspace = ctx.GetService("Workspace")
 
+    const currentServer = (): string | undefined => {
+      const key = Servers.Current()
+      if (!key) return undefined
+      return key === "sidecar" ? "local" : key
+    }
+
+    const findSession = (sessionId: string): ReturnType<typeof Sessions.Get> => {
+      const own = Sessions.Get(sessionId)
+      if (own) return own
+      for (const session of Sessions.List({ server: "*" })) {
+        if (session && session.id === sessionId) return session
+      }
+      for (const session of Sessions.Open()) {
+        if (session && session.id === sessionId) return session
+      }
+      return null
+    }
+
     const canPickDirectory = (session: ReturnType<typeof Sessions.Get>) => {
       if (!session?.serverId || session.serverId === "local" || session.serverId === "sidecar") return true
       const endpoint = Servers.Endpoint(session.serverId)
@@ -577,9 +680,14 @@ export default plugin.defineWindow((ctx) => {
       }
     }
 
-    const changeProject = async (sessionId: string) => {
-      const session = Sessions.Get(sessionId)
-      const options = session?.serverId ? { server: session.serverId } : undefined
+    const changeProject = async (
+      sessionId: string,
+      known: ReturnType<typeof Sessions.Get>,
+      server?: string,
+    ) => {
+      const session = known || (server ? Sessions.Get(sessionId, server) : Sessions.Get(sessionId)) || findSession(sessionId)
+      const resolvedServer = server || session?.serverId || currentServer()
+      const options = resolvedServer ? { server: resolvedServer } : undefined
 
       const projectsRes = await Server.RequestAsync<ProjectInfo[]>("GET", "/api/project", undefined, options)
       if (!projectsRes.ok) {
@@ -661,7 +769,9 @@ export default plugin.defineWindow((ctx) => {
       order: -80,
       run: (sessionId) => {
         if (!sessionId) return
-        task.spawn(() => changeProject(sessionId))
+        const session = findSession(sessionId)
+        const server = session?.serverId || currentServer()
+        task.spawn(() => changeProject(sessionId, session, server))
       },
     })
   }
