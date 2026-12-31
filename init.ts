@@ -593,9 +593,16 @@ export default plugin.defineWindow((ctx) => {
 
       const currentId = session?.projectId
       const currentDir = normalizeSessionPath(session?.directory)
-      const targets = projects
-        .filter((project) => project.id !== currentId && normalizeSessionPath(project.canonical) !== currentDir)
-        .sort((a, b) => projectLabel(a).localeCompare(projectLabel(b)))
+      const seenDirectories = new Set<string>()
+      const targets: ProjectInfo[] = []
+      for (const project of projects) {
+        if (project.id === currentId) continue
+        const directory = normalizeSessionPath(project.canonical)
+        if (directory === currentDir || seenDirectories.has(directory)) continue
+        seenDirectories.add(directory)
+        targets.push(project)
+      }
+      targets.sort((a, b) => projectLabel(a).localeCompare(projectLabel(b)))
 
       const choices: DialogSelectOption[] = []
       if (canPickDirectory(session)) {
